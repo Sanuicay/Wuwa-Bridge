@@ -12,16 +12,12 @@ use super::widgets::{
 use super::{App, MovementDir};
 use crate::config::{Bindings, MovementSettings};
 use crate::devices;
-use crate::gamepad::{self, Target};
+#[cfg(target_os = "linux")]
+use crate::gamepad;
+use crate::gamepad::{GamepadIdentity, Target};
+use crate::platform;
 use crate::scrcpy::{self, AdbDevice, ToolInfo};
 use crate::sdl::JoystickInfo;
-
-fn uinput_accessible() -> bool {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open("/dev/uinput")
-        .is_ok()
-}
 
 fn adb_device_label(device: &AdbDevice) -> String {
     if device.model.is_empty() {
@@ -31,10 +27,20 @@ fn adb_device_label(device: &AdbDevice) -> String {
     }
 }
 
-fn is_virtual_joystick(joystick: &JoystickInfo) -> bool {
-    joystick.name.contains(gamepad::DEVICE_NAME)
-        || joystick.gamepad_name.contains(gamepad::DEVICE_NAME)
-        || (joystick.vendor == gamepad::VENDOR_ID && joystick.product == gamepad::PRODUCT_ID)
+fn is_virtual_joystick(joystick: &JoystickInfo, identity: Option<&GamepadIdentity>) -> bool {
+    if let Some(id) = identity {
+        return joystick.vendor == id.vendor && joystick.product == id.product;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        joystick.name.contains(gamepad::DEVICE_NAME)
+            || joystick.gamepad_name.contains(gamepad::DEVICE_NAME)
+            || (joystick.vendor == gamepad::VENDOR_ID && joystick.product == gamepad::PRODUCT_ID)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 fn tool_summary(info: &ToolInfo) -> String {
@@ -79,7 +85,10 @@ impl App {
             for line in [
                 "1. Pick your keyboard and mouse (or touchpad) under Input devices, then press Start capture. Input is grabbed exclusively: the desktop stops receiving it. Hold CTRL+ALT+P to pause and release input while capture keeps running; press CTRL+ALT+P again (or click Resume capture) to grab again. CTRL+ALT+X stops capture.",
                 "2. Connect the phone with USB debugging enabled and accept the debugging prompt. It appears under Android device.",
+                #[cfg(target_os = "linux")]
                 "3. Press Launch scrcpy (if your only mouse/keyboard is grabbed, pause with CTRL+ALT+P first). The virtual gamepad mapping is exported to scrcpy through SDL_GAMECONTROLLERCONFIG and arrives on Android as a UHID controller.",
+                #[cfg(not(target_os = "linux"))]
+                "3. Press Launch scrcpy (if your only mouse/keyboard is grabbed, pause with CTRL+ALT+P first). The virtual gamepad arrives on Android as a UHID controller.",
                 "4. In Wuthering Waves switch Settings → Controls to Controller. Use the Controller Tester page to confirm SDL3 sees the pad.",
             ] {
                 ui.label(RichText::new(line).size(12.5).color(TEXT_DIM));
@@ -88,50 +97,41 @@ impl App {
         ui.add_space(10.0);
 
         // ----- pipeline status -------------------------------------------------
-        let uinput_ok = uinput_accessible();
+        let backend_status = platform::gamepad_backend_status();
         let capture_running = self.capture.is_some();
+        let gamepad_identity = self
+            .capture
+            .as_ref()
+            .and_then(|s| s.shared().gamepad_identity());
         let candidates: Vec<devices::InputDeviceInfo> = devices::capture_candidates(&self.devices)
             .into_iter()
             .cloned()
             .collect();
         let readable_count = candidates.iter().filter(|d| d.readable).count();
-        let virtual_node = self
-            .devices
-            .iter()
-            .find(|d| d.is_our_gamepad())
-            .map(|d| d.event_node.clone());
         let sdl_ours = self
             .sdl_list
             .iter()
-            .find(|j| is_virtual_joystick(j))
+            .find(|j| is_virtual_joystick(j, gamepad_identity.as_ref()))
             .cloned();
         let sdl_error = self.sdl_error.clone();
 
         widgets::card(ui, |ui| {
             widgets::section_title(ui, "Pipeline status");
 
-            if uinput_ok {
-                match &virtual_node {
-                    Some(node) => widgets::status_row(
-                        ui,
-                        "Virtual gamepad (uinput)",
-                        &format!("active — {} at /dev/input/{}", gamepad::DEVICE_NAME, node),
-                        OK,
-                    ),
+            let pad_title = format!("Virtual gamepad ({})", platform::GAMEPAD_BACKEND);
+            match &backend_status {
+                Ok(()) => match &gamepad_identity {
+                    Some(id) => {
+                        widgets::status_row(ui, &pad_title, &format!("active — {}", id.label), OK)
+                    }
                     None => widgets::status_row(
                         ui,
-                        "Virtual gamepad (uinput)",
+                        &pad_title,
                         "ready — created while capture runs",
                         OK,
                     ),
-                }
-            } else {
-                widgets::status_row(
-                    ui,
-                    "Virtual gamepad (uinput)",
-                    "no write access to /dev/uinput — see docs/NIXOS_SETUP.md",
-                    ERR,
-                );
+                },
+                Err(err) => widgets::status_row(ui, &pad_title, err, ERR),
             }
 
             if candidates.is_empty() {
@@ -153,8 +153,9 @@ impl App {
                     ui,
                     "Input devices",
                     &format!(
-                        "{readable_count} of {} candidates readable — grant input permissions (docs/NIXOS_SETUP.md)",
-                        candidates.len()
+                        "{readable_count} of {} candidates readable — grant input permissions ({})",
+                        candidates.len(),
+                        platform::SETUP_DOC
                     ),
                     WARN,
                 );
@@ -321,9 +322,10 @@ impl App {
                 ui.add_space(4.0);
             }
             ui.label(
-                RichText::new(
-                    "Capture grabs the selected devices exclusively (EVIOCGRAB), translates input every tick and drives the virtual gamepad. Keyboard, mouse and touchpad are unusable by other apps until you pause with CTRL+ALT+P (input released to the desktop while capture and scrcpy stay alive), stop, press CTRL+ALT+X, or the app exits.",
-                )
+                RichText::new(format!(
+                    "Capture grabs the selected devices exclusively ({}), translates input every tick and drives the virtual gamepad. Keyboard, mouse and touchpad are unusable by other apps until you pause with CTRL+ALT+P (input released to the desktop while capture and scrcpy stay alive), stop, press CTRL+ALT+X, or the app exits.",
+                    platform::GRAB_MECHANISM
+                ))
                 .size(12.5)
                 .color(TEXT_DIM),
             );
@@ -468,11 +470,9 @@ impl App {
 
             if selectable.is_empty() {
                 ui.label(
-                    RichText::new(
-                        "No keyboard, mouse or touchpad devices were found under /dev/input.",
-                    )
-                    .size(12.5)
-                    .color(TEXT_DIM),
+                    RichText::new("No keyboard, mouse or touchpad devices were found.")
+                        .size(12.5)
+                        .color(TEXT_DIM),
                 );
             }
 
@@ -512,9 +512,7 @@ impl App {
                     );
                     if !device.readable {
                         ui.label(RichText::new("not readable").size(11.5).color(WARN))
-                            .on_hover_text(
-                                "This user cannot open this event node. Add your user to the input group or install the udev rule described in docs/NIXOS_SETUP.md.",
-                            );
+                            .on_hover_text(platform::INPUT_PERMISSION_HINT);
                     }
                 });
             }
@@ -522,25 +520,18 @@ impl App {
             if any_unreadable {
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(
-                        "Some devices are not readable by this user. Fix: add your user to the `input` group, or install the udev rule (TAG+=\"uaccess\") — see docs/NIXOS_SETUP.md.",
-                    )
-                    .size(11.5)
-                    .color(WARN),
+                    RichText::new(platform::INPUT_PERMISSION_HINT)
+                        .size(11.5)
+                        .color(WARN),
                 );
             }
-            if let Some(virtual_pad) = all_devices.iter().find(|d| d.is_our_gamepad()) {
+            if let Some(id) = self
+                .capture
+                .as_ref()
+                .and_then(|s| s.shared().gamepad_identity())
+            {
                 ui.add_space(2.0);
-                widgets::status_row(
-                    ui,
-                    "Virtual gamepad",
-                    &format!(
-                        "{} at /dev/input/{}",
-                        gamepad::DEVICE_NAME,
-                        virtual_pad.event_node
-                    ),
-                    OK,
-                );
+                widgets::status_row(ui, "Virtual gamepad", &id.label, OK);
             }
             ui.add_space(2.0);
             ui.label(
@@ -1312,9 +1303,13 @@ impl App {
                     .color(TEXT_DIM),
                 );
             }
+            let gamepad_identity = self
+                .capture
+                .as_ref()
+                .and_then(|s| s.shared().gamepad_identity());
             for joystick in &list {
                 ui.horizontal(|ui| {
-                    let ours = is_virtual_joystick(joystick);
+                    let ours = is_virtual_joystick(joystick, gamepad_identity.as_ref());
                     widgets::status_dot(ui, if joystick.is_gamepad { OK } else { TEXT_FAINT });
                     ui.label(RichText::new(&joystick.name).strong().size(13.0));
                     if joystick.is_gamepad {
@@ -1343,7 +1338,7 @@ impl App {
                         toggle = Some(joystick.id);
                     }
                 });
-                if is_virtual_joystick(joystick) {
+                if is_virtual_joystick(joystick, gamepad_identity.as_ref()) {
                     if let Some(mapping) = &joystick.mapping {
                         ui.label(
                             RichText::new(mapping)
@@ -1444,11 +1439,11 @@ impl App {
         let _ = writeln!(out, "profile: {profile_name} ({profile_path})");
         let _ = writeln!(
             out,
-            "uinput: {}",
-            if uinput_accessible() {
-                "/dev/uinput is writable"
-            } else {
-                "/dev/uinput is NOT writable"
+            "gamepad backend ({}): {}",
+            platform::GAMEPAD_BACKEND,
+            match platform::gamepad_backend_status() {
+                Ok(()) => "ready".to_string(),
+                Err(err) => format!("NOT ready ({err})"),
             }
         );
         let candidates = devices::capture_candidates(&self.devices);
@@ -1459,14 +1454,12 @@ impl App {
             candidates.len(),
             candidates.iter().filter(|d| d.readable).count()
         );
-        for device in &self.devices {
-            if device.is_our_gamepad() {
-                let _ = writeln!(
-                    out,
-                    "  virtual gamepad: {} at /dev/input/{}",
-                    device.name, device.event_node
-                );
-            }
+        if let Some(id) = self
+            .capture
+            .as_ref()
+            .and_then(|s| s.shared().gamepad_identity())
+        {
+            let _ = writeln!(out, "  virtual gamepad: {}", id.label);
         }
         let capture = match &self.capture {
             Some(session) => format!(

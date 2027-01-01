@@ -8,7 +8,9 @@ use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wuwa_bridge::devices::{bitmap_has, list_input_devices};
+#[cfg(target_os = "linux")]
+use wuwa_bridge::devices::bitmap_has;
+use wuwa_bridge::devices::list_input_devices;
 use wuwa_bridge::gamepad::{self, GamepadState, Target, VirtualGamepad};
 use wuwa_bridge::scrcpy;
 use wuwa_bridge::sdl;
@@ -16,6 +18,7 @@ use wuwa_bridge::sdl;
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
 const EXIT_USAGE: u8 = 2;
+#[cfg(target_os = "linux")]
 const EXIT_BLOCKED: u8 = 3;
 
 fn main() -> ExitCode {
@@ -98,6 +101,7 @@ fn has_flag(args: &[&str], flag: &str) -> bool {
     args.contains(&flag)
 }
 
+#[cfg(target_os = "linux")]
 fn permission_hint() {
     println!(
         "\
@@ -108,6 +112,7 @@ HINT: physical /dev/input/event* nodes are root:input 0660 on this system and
     );
 }
 
+#[cfg(target_os = "linux")]
 /// udev applies the uaccess ACL to a freshly created uinput node asynchronously,
 /// so readability has to be polled instead of sampled once.
 fn wait_until_readable(path: &std::path::Path, timeout: Duration) -> bool {
@@ -123,6 +128,7 @@ fn wait_until_readable(path: &std::path::Path, timeout: Duration) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn wait_for_event_node(gamepad: &VirtualGamepad, timeout: Duration) -> Option<std::path::PathBuf> {
     let start = Instant::now();
     loop {
@@ -136,6 +142,102 @@ fn wait_for_event_node(gamepad: &VirtualGamepad, timeout: Duration) -> Option<st
     }
 }
 
+#[cfg(windows)]
+fn wait_for_new_xinput_joystick(
+    before_ids: &[i32],
+    vendor: u16,
+    product: u16,
+    timeout: Duration,
+) -> Option<sdl::JoystickInfo> {
+    let start = Instant::now();
+    loop {
+        sdl::update();
+        if let Some(found) = sdl::list_joysticks()
+            .into_iter()
+            .find(|j| !before_ids.contains(&j.id) && j.vendor == vendor && j.product == product)
+        {
+            return Some(found);
+        }
+        if start.elapsed() >= timeout {
+            return None;
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(windows)]
+fn cmd_gamepad_selftest(args: &[&str]) -> u8 {
+    let hold_ms = parse_flag_value(args, "--hold-ms").unwrap_or(1200);
+    let pattern = has_flag(args, "--pattern");
+
+    println!("== virtual gamepad self-test (ViGEmBus) ==");
+    if let Err(err) = sdl::init() {
+        println!("FAIL: {err}");
+        return EXIT_FAIL;
+    }
+    sdl::update();
+    let before_ids: Vec<i32> = sdl::list_joysticks().into_iter().map(|j| j.id).collect();
+
+    let mut device = match VirtualGamepad::create() {
+        Ok(device) => device,
+        Err(err) => {
+            println!("FAIL: {err}");
+            return EXIT_FAIL;
+        }
+    };
+    let identity = device.identity();
+    println!(
+        "identity    : {} (0x{:04x}:0x{:04x})",
+        identity.label, identity.vendor, identity.product
+    );
+
+    let Some(info) = wait_for_new_xinput_joystick(
+        &before_ids,
+        identity.vendor,
+        identity.product,
+        Duration::from_secs(5),
+    ) else {
+        println!("FAIL: SDL3 did not see the new ViGEm Xbox 360 controller within 5 s");
+        return EXIT_FAIL;
+    };
+    println!(
+        "SDL sees    : id={} name={:?} guid={} is_gamepad={} type={}",
+        info.id, info.name, info.guid, info.is_gamepad, info.gamepad_type
+    );
+
+    if pattern {
+        let mut state = GamepadState::neutral();
+        state.left = [0.5, -0.25];
+        state.right = [-1.0, 1.0];
+        state.left_trigger = 1.0;
+        state.right_trigger = 0.5;
+        state.set(Target::A, true);
+        if let Err(err) = device.apply(&state) {
+            println!("FAIL: emit failed: {err}");
+            return EXIT_FAIL;
+        }
+        println!("emitted test pattern (holding for {hold_ms} ms)");
+        sleep(Duration::from_millis(hold_ms));
+        if let Err(err) = device.release_all() {
+            println!("FAIL: release failed: {err}");
+            return EXIT_FAIL;
+        }
+        println!("released all axes/buttons");
+    } else {
+        println!("holding neutral device for {hold_ms} ms");
+        sleep(Duration::from_millis(hold_ms));
+    }
+
+    if info.is_gamepad {
+        println!("RESULT: PASS");
+        EXIT_OK
+    } else {
+        println!("RESULT: FAIL (SDL did not classify the device as a gamepad)");
+        EXIT_FAIL
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn cmd_gamepad_selftest(args: &[&str]) -> u8 {
     let hold_ms = parse_flag_value(args, "--hold-ms").unwrap_or(1200);
     let pattern = has_flag(args, "--pattern");
@@ -352,6 +454,31 @@ fn cmd_gamepad_selftest(args: &[&str]) -> u8 {
     }
 }
 
+#[cfg(windows)]
+fn cmd_devices() -> u8 {
+    println!("Capture classes exposed to WuWa Bridge:");
+    for d in list_input_devices() {
+        println!(
+            "  {:<10} {} ({})",
+            d.event_node,
+            d.name,
+            d.dev_path.display()
+        );
+    }
+    println!();
+    println!("Raw Input devices reported by Windows:");
+    let raw = wuwa_bridge::devices::list_raw_input_devices();
+    if raw.is_empty() {
+        println!("  (none)");
+    } else {
+        for d in raw {
+            println!("  [{:<8}] {}", d.kind, d.name);
+        }
+    }
+    EXIT_OK
+}
+
+#[cfg(target_os = "linux")]
 fn cmd_devices() -> u8 {
     let devices = list_input_devices();
     if devices.is_empty() {
@@ -402,6 +529,7 @@ fn cmd_devices() -> u8 {
     EXIT_OK
 }
 
+#[cfg(target_os = "linux")]
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_string()
@@ -429,24 +557,27 @@ fn cmd_sdl_list() -> u8 {
     let joysticks = sdl::list_joysticks();
     if joysticks.is_empty() {
         println!("SDL3 sees no joysticks.");
-        let hidden: Vec<String> = list_input_devices()
-            .into_iter()
-            .filter(|d| d.is_gamepad)
-            .map(|d| {
-                format!(
-                    "{} ({}) readable={}",
-                    d.event_node,
-                    d.name,
-                    yesno(d.readable)
-                )
-            })
-            .collect();
-        if !hidden.is_empty() {
-            println!("evdev gamepads exist in sysfs but SDL sees none:");
-            for h in hidden {
-                println!("  {h}");
+        #[cfg(target_os = "linux")]
+        {
+            let hidden: Vec<String> = list_input_devices()
+                .into_iter()
+                .filter(|d| d.is_gamepad)
+                .map(|d| {
+                    format!(
+                        "{} ({}) readable={}",
+                        d.event_node,
+                        d.name,
+                        yesno(d.readable)
+                    )
+                })
+                .collect();
+            if !hidden.is_empty() {
+                println!("evdev gamepads exist in sysfs but SDL sees none:");
+                for h in hidden {
+                    println!("  {h}");
+                }
+                permission_hint();
             }
-            permission_hint();
         }
         return EXIT_OK;
     }
@@ -462,6 +593,7 @@ fn cmd_sdl_list() -> u8 {
     EXIT_OK
 }
 
+#[cfg(target_os = "linux")]
 fn find_our_joystick(timeout: Duration) -> Option<sdl::JoystickInfo> {
     let start = Instant::now();
     loop {
@@ -483,6 +615,48 @@ fn close_enough(actual: i32, expected: i32, tolerance: i32) -> bool {
     (actual - expected).abs() <= tolerance
 }
 
+#[cfg(windows)]
+fn cmd_sdl_selftest(args: &[&str]) -> u8 {
+    let hold_ms = parse_flag_value(args, "--hold-ms").unwrap_or(1200);
+    println!("== SDL3 detection self-test (Windows / ViGEmBus) ==");
+    if let Err(err) = sdl::init() {
+        println!("FAIL: {err}");
+        return EXIT_FAIL;
+    }
+    sdl::update();
+    let before_ids: Vec<i32> = sdl::list_joysticks().into_iter().map(|j| j.id).collect();
+    let mut device = match VirtualGamepad::create() {
+        Ok(device) => device,
+        Err(err) => {
+            println!("FAIL: could not create virtual gamepad: {err}");
+            return EXIT_FAIL;
+        }
+    };
+    let identity = device.identity();
+    let Some(info) = wait_for_new_xinput_joystick(
+        &before_ids,
+        identity.vendor,
+        identity.product,
+        Duration::from_secs(5),
+    ) else {
+        println!("FAIL: SDL3 did not see the virtual gamepad within 5 s");
+        return EXIT_FAIL;
+    };
+    println!(
+        "SDL sees: id={} name={:?} guid={} is_gamepad={} type={}",
+        info.id, info.name, info.guid, info.is_gamepad, info.gamepad_type
+    );
+    let pad = match sdl::Gamepad::open(info.id) {
+        Ok(pad) => pad,
+        Err(err) => {
+            println!("FAIL: {err}");
+            return EXIT_FAIL;
+        }
+    };
+    run_sdl_roundtrip(&mut device, &pad, hold_ms)
+}
+
+#[cfg(target_os = "linux")]
 fn cmd_sdl_selftest(args: &[&str]) -> u8 {
     let hold_ms = parse_flag_value(args, "--hold-ms").unwrap_or(1200);
     let with_mapping = has_flag(args, "--with-mapping") && !has_flag(args, "--no-mapping");
@@ -570,6 +744,10 @@ fn cmd_sdl_selftest(args: &[&str]) -> u8 {
         pad.gamepad_type()
     );
 
+    run_sdl_roundtrip(&mut device, &pad, hold_ms)
+}
+
+fn run_sdl_roundtrip(device: &mut VirtualGamepad, pad: &sdl::Gamepad, hold_ms: u64) -> u8 {
     let failures = std::cell::Cell::new(0u32);
 
     println!("-- capabilities --");
@@ -772,6 +950,13 @@ fn cmd_sdl_watch(args: &[&str]) -> u8 {
     EXIT_OK
 }
 
+#[cfg(windows)]
+fn cmd_mapping_print() -> u8 {
+    println!("not needed on Windows: SDL uses its built-in Xbox 360 (XInput) mapping");
+    EXIT_OK
+}
+
+#[cfg(target_os = "linux")]
 fn cmd_mapping_print() -> u8 {
     println!("guid:    {}", gamepad::guid_string());
     println!("name:    {}", gamepad::DEVICE_NAME);
@@ -785,6 +970,13 @@ fn cmd_mapping_print() -> u8 {
     EXIT_OK
 }
 
+#[cfg(windows)]
+fn cmd_mapping_validate() -> u8 {
+    println!("not needed on Windows: SDL uses its built-in Xbox 360 (XInput) mapping");
+    EXIT_OK
+}
+
+#[cfg(target_os = "linux")]
 fn cmd_mapping_validate() -> u8 {
     println!("== SDL3 mapping validation (offline) ==");
     let guid = gamepad::guid_string();

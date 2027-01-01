@@ -71,3 +71,40 @@ jobs:
               --generate-notes \
               --verify-tag
           fi
+
+  windows-release:
+    name: Build and upload Windows release asset
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Fetch SDL3 VC dev package
+        shell: pwsh
+        run: ./scripts/fetch-sdl3.ps1
+
+      - name: cargo clippy --all-targets
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test
+
+      - name: cargo build --release
+        run: cargo build --release
+
+      - name: Smoke-test packaged probe binary
+        run: target\release\wuwa-probe.exe --help
+
+      - name: Package Windows zip
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Upload Windows release zip to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/wuwa-bridge-windows-x86_64.zip --clobber

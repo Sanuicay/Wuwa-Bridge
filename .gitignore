@@ -1,4 +1,7 @@
 /target
+/vendor
+/dist
+/.superpowers
 /result
 /result-*
 *.log

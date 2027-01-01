@@ -1,5 +1,14 @@
 # Troubleshooting
 
+## Windows
+
+- **"ViGEmBus driver not installed"**: Install ViGEmBus 1.22.0 (see [`docs/WINDOWS_SETUP.md`](WINDOWS_SETUP.md)) and restart WuWa Bridge.
+- **Keys or mouse stop working in an admin window**: Non-elevated low-level hooks cannot block or capture input sent to elevated windows (UIPI).
+- **Hook feels sluggish or stops blocking after a stall**: Windows removes slow LL hooks after `LowLevelHooksTimeout`. Restart capture; hook callbacks must never block.
+- **Guide button not arriving**: Some XInput/SDL3 configurations reserve or ignore the Guide button; rebind Guide if needed.
+- **`scrcpy` or `adb` not found**: Add the scrcpy folder to your `PATH`; WuWa Bridge automatically detects the bundled `adb.exe` next to `scrcpy.exe`.
+- **`SDL3.dll` not found**: Keep `SDL3.dll` in the same directory as `wuwa-bridge.exe` and `wuwa-probe.exe`.
+
 Start with the Dashboard's pipeline status card and the **Logs & Diagnostics**
 page: **Copy diagnostics** puts the environment, uinput status, device list,
 SDL3 list and tool probe into the clipboard. `wuwa-probe` prints the same

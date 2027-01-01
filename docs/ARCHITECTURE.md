@@ -4,7 +4,16 @@ WuWa Bridge is a single native Linux process (Rust, egui/eframe). It reads the
 physical keyboard and mouse directly from Linux evdev, turns them into a
 virtual Xbox-style gamepad through uinput, and lets scrcpy forward that
 gamepad to an Android phone over UHID. There is no daemon, no root helper, no
-X11/xdotool/XTest path and no Windows/macOS code.
+X11/xdotool/XTest path.
+
+## Windows backends
+
+On Windows 10/11 (`#[cfg(windows)]`), the Linux-specific modules are swapped at compile time while `translate.rs`, `config.rs`, `app/`, `sdl.rs`, and `scrcpy.rs` stay shared:
+
+- **`src/capture/windows.rs` + `src/capture/win_translate.rs`**: Dedicated time-critical thread running `WH_KEYBOARD_LL` / `WH_MOUSE_LL` hooks (for keys, buttons, wheel, and blocking) plus Raw Input (`WM_INPUT` with `RIDEV_INPUTSINK`) for unaccelerated mouse motion. Set-1 scancodes are mapped onto Linux keycodes via `keys::from_win_scancode` so profiles are portable. Because LL hooks cannot distinguish physical devices, `src/devices/windows.rs` exposes two pseudo-devices: `win:keyboard` ("All keyboards") and `win:mouse` ("All mice and touchpads").
+- **`src/gamepad/vigem.rs`**: Virtual Xbox 360 wired controller via ViGEmBus 1.22.0 (`vigem-client`), using the XUSB report mapping in `src/gamepad/mod.rs` (with stick Y axes inverted for XInput). SDL3 enumerates it with its built-in XInput mapping.
+- **`src/config.rs`**: Profiles are stored in `%APPDATA%\wuwa-bridge\profiles\`.
+- **`src/scrcpy.rs`**: Uses `PATHEXT` for lookup, falls back to `adb.exe` bundled alongside `scrcpy.exe`, sets `CREATE_NO_WINDOW` on child processes, and exports `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`.
 
 ```
 physical keyboard / mouse

@@ -2,12 +2,13 @@
 
 # 🎮 WuWa Bridge
 
-**Play Android _Wuthering Waves_ on your Linux PC with your own keyboard and mouse** — while the game runs on a physical phone mirrored to your desktop through scrcpy.
+**Play Android _Wuthering Waves_ on your Linux or Windows PC with your own keyboard and mouse** — while the game runs on a physical phone mirrored to your desktop through scrcpy.
 
 ![Rust](https://img.shields.io/badge/Rust-1.99.1-000000?logo=rust&logoColor=white)
 ![Nix flake](https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white)
 ![NixOS](https://img.shields.io/badge/NixOS-26.05-5277C3?logo=nixos&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?logo=linux&logoColor=black)
+![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white)
 ![Wayland](https://img.shields.io/badge/Wayland-only-3b82f6)
 ![egui/eframe](https://img.shields.io/badge/egui%20%2F%20eframe-0.38-1f6feb)
 ![SDL3](https://img.shields.io/badge/SDL3-3.4.20-0ea5e9)
@@ -118,6 +119,14 @@ git tag v0.1.0 && git push origin v0.1.0   # triggers CD and creates the release
 ---
 
 ## 🛠️ Installation
+
+### 🪟 Windows (10 / 11, x86_64)
+
+See [`docs/WINDOWS_SETUP.md`](docs/WINDOWS_SETUP.md) for the full guide:
+
+1. Install **ViGEmBus 1.22.0** (one-time admin install, e.g. `winget install ViGEm.ViGEmBus`).
+2. Install **scrcpy** (3.3.4+ or 5.0.1+) and put it on `PATH` (its bundled `adb.exe` is detected automatically).
+3. Run `scripts/fetch-sdl3.ps1` and `cargo build --release` (or use the release zip with `SDL3.dll` next to the `.exe` files).
 
 ### 🐧 Linux — from source (any distribution)
 

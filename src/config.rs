@@ -4,15 +4,14 @@
 //! Input sources are written as human-readable strings (`"W"`, `"Space"`,
 //! `"LMB"`, `"WheelUp"`, or raw evdev names such as `"KEY_F13"`).
 
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-
-use evdev::KeyCode;
+use crate::keys::Key;
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::gamepad::Target;
 
@@ -29,111 +28,110 @@ pub enum MouseButton {
 /// One physical input that can be bound to a gamepad target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputSource {
-    Key(KeyCode),
+    Key(Key),
     MouseButton(MouseButton),
     WheelUp,
     WheelDown,
 }
 
-const KEY_NAMES: &[(&str, KeyCode)] = &[
-    ("Esc", KeyCode::KEY_ESC),
-    ("1", KeyCode::KEY_1),
-    ("2", KeyCode::KEY_2),
-    ("3", KeyCode::KEY_3),
-    ("4", KeyCode::KEY_4),
-    ("5", KeyCode::KEY_5),
-    ("6", KeyCode::KEY_6),
-    ("7", KeyCode::KEY_7),
-    ("8", KeyCode::KEY_8),
-    ("9", KeyCode::KEY_9),
-    ("0", KeyCode::KEY_0),
-    ("Minus", KeyCode::KEY_MINUS),
-    ("Equal", KeyCode::KEY_EQUAL),
-    ("Backspace", KeyCode::KEY_BACKSPACE),
-    ("Tab", KeyCode::KEY_TAB),
-    ("Q", KeyCode::KEY_Q),
-    ("W", KeyCode::KEY_W),
-    ("E", KeyCode::KEY_E),
-    ("R", KeyCode::KEY_R),
-    ("T", KeyCode::KEY_T),
-    ("Y", KeyCode::KEY_Y),
-    ("U", KeyCode::KEY_U),
-    ("I", KeyCode::KEY_I),
-    ("O", KeyCode::KEY_O),
-    ("P", KeyCode::KEY_P),
-    ("LeftBracket", KeyCode::KEY_LEFTBRACE),
-    ("RightBracket", KeyCode::KEY_RIGHTBRACE),
-    ("Enter", KeyCode::KEY_ENTER),
-    ("LeftCtrl", KeyCode::KEY_LEFTCTRL),
-    ("A", KeyCode::KEY_A),
-    ("S", KeyCode::KEY_S),
-    ("D", KeyCode::KEY_D),
-    ("F", KeyCode::KEY_F),
-    ("G", KeyCode::KEY_G),
-    ("H", KeyCode::KEY_H),
-    ("J", KeyCode::KEY_J),
-    ("K", KeyCode::KEY_K),
-    ("L", KeyCode::KEY_L),
-    ("Semicolon", KeyCode::KEY_SEMICOLON),
-    ("Apostrophe", KeyCode::KEY_APOSTROPHE),
-    ("Grave", KeyCode::KEY_GRAVE),
-    ("LeftShift", KeyCode::KEY_LEFTSHIFT),
-    ("Backslash", KeyCode::KEY_BACKSLASH),
-    ("Z", KeyCode::KEY_Z),
-    ("X", KeyCode::KEY_X),
-    ("C", KeyCode::KEY_C),
-    ("V", KeyCode::KEY_V),
-    ("B", KeyCode::KEY_B),
-    ("N", KeyCode::KEY_N),
-    ("M", KeyCode::KEY_M),
-    ("Comma", KeyCode::KEY_COMMA),
-    ("Dot", KeyCode::KEY_DOT),
-    ("Slash", KeyCode::KEY_SLASH),
-    ("RightShift", KeyCode::KEY_RIGHTSHIFT),
-    ("LeftAlt", KeyCode::KEY_LEFTALT),
-    ("Space", KeyCode::KEY_SPACE),
-    ("CapsLock", KeyCode::KEY_CAPSLOCK),
-    ("F1", KeyCode::KEY_F1),
-    ("F2", KeyCode::KEY_F2),
-    ("F3", KeyCode::KEY_F3),
-    ("F4", KeyCode::KEY_F4),
-    ("F5", KeyCode::KEY_F5),
-    ("F6", KeyCode::KEY_F6),
-    ("F7", KeyCode::KEY_F7),
-    ("F8", KeyCode::KEY_F8),
-    ("F9", KeyCode::KEY_F9),
-    ("F10", KeyCode::KEY_F10),
-    ("F11", KeyCode::KEY_F11),
-    ("F12", KeyCode::KEY_F12),
-    ("RightCtrl", KeyCode::KEY_RIGHTCTRL),
-    ("RightAlt", KeyCode::KEY_RIGHTALT),
-    ("Home", KeyCode::KEY_HOME),
-    ("Up", KeyCode::KEY_UP),
-    ("PageUp", KeyCode::KEY_PAGEUP),
-    ("Left", KeyCode::KEY_LEFT),
-    ("Right", KeyCode::KEY_RIGHT),
-    ("End", KeyCode::KEY_END),
-    ("Down", KeyCode::KEY_DOWN),
-    ("PageDown", KeyCode::KEY_PAGEDOWN),
-    ("Insert", KeyCode::KEY_INSERT),
-    ("Delete", KeyCode::KEY_DELETE),
-    ("NumLock", KeyCode::KEY_NUMLOCK),
-    ("ScrollLock", KeyCode::KEY_SCROLLLOCK),
-    ("PrintScreen", KeyCode::KEY_SYSRQ),
-    ("LeftMeta", KeyCode::KEY_LEFTMETA),
-    ("RightMeta", KeyCode::KEY_RIGHTMETA),
-    ("Mute", KeyCode::KEY_MUTE),
-    ("VolumeDown", KeyCode::KEY_VOLUMEDOWN),
-    ("VolumeUp", KeyCode::KEY_VOLUMEUP),
+const KEY_NAMES: &[(&str, Key)] = &[
+    ("Esc", Key::KEY_ESC),
+    ("1", Key::KEY_1),
+    ("2", Key::KEY_2),
+    ("3", Key::KEY_3),
+    ("4", Key::KEY_4),
+    ("5", Key::KEY_5),
+    ("6", Key::KEY_6),
+    ("7", Key::KEY_7),
+    ("8", Key::KEY_8),
+    ("9", Key::KEY_9),
+    ("0", Key::KEY_0),
+    ("Minus", Key::KEY_MINUS),
+    ("Equal", Key::KEY_EQUAL),
+    ("Backspace", Key::KEY_BACKSPACE),
+    ("Tab", Key::KEY_TAB),
+    ("Q", Key::KEY_Q),
+    ("W", Key::KEY_W),
+    ("E", Key::KEY_E),
+    ("R", Key::KEY_R),
+    ("T", Key::KEY_T),
+    ("Y", Key::KEY_Y),
+    ("U", Key::KEY_U),
+    ("I", Key::KEY_I),
+    ("O", Key::KEY_O),
+    ("P", Key::KEY_P),
+    ("LeftBracket", Key::KEY_LEFTBRACE),
+    ("RightBracket", Key::KEY_RIGHTBRACE),
+    ("Enter", Key::KEY_ENTER),
+    ("LeftCtrl", Key::KEY_LEFTCTRL),
+    ("A", Key::KEY_A),
+    ("S", Key::KEY_S),
+    ("D", Key::KEY_D),
+    ("F", Key::KEY_F),
+    ("G", Key::KEY_G),
+    ("H", Key::KEY_H),
+    ("J", Key::KEY_J),
+    ("K", Key::KEY_K),
+    ("L", Key::KEY_L),
+    ("Semicolon", Key::KEY_SEMICOLON),
+    ("Apostrophe", Key::KEY_APOSTROPHE),
+    ("Grave", Key::KEY_GRAVE),
+    ("LeftShift", Key::KEY_LEFTSHIFT),
+    ("Backslash", Key::KEY_BACKSLASH),
+    ("Z", Key::KEY_Z),
+    ("X", Key::KEY_X),
+    ("C", Key::KEY_C),
+    ("V", Key::KEY_V),
+    ("B", Key::KEY_B),
+    ("N", Key::KEY_N),
+    ("M", Key::KEY_M),
+    ("Comma", Key::KEY_COMMA),
+    ("Dot", Key::KEY_DOT),
+    ("Slash", Key::KEY_SLASH),
+    ("RightShift", Key::KEY_RIGHTSHIFT),
+    ("LeftAlt", Key::KEY_LEFTALT),
+    ("Space", Key::KEY_SPACE),
+    ("CapsLock", Key::KEY_CAPSLOCK),
+    ("F1", Key::KEY_F1),
+    ("F2", Key::KEY_F2),
+    ("F3", Key::KEY_F3),
+    ("F4", Key::KEY_F4),
+    ("F5", Key::KEY_F5),
+    ("F6", Key::KEY_F6),
+    ("F7", Key::KEY_F7),
+    ("F8", Key::KEY_F8),
+    ("F9", Key::KEY_F9),
+    ("F10", Key::KEY_F10),
+    ("F11", Key::KEY_F11),
+    ("F12", Key::KEY_F12),
+    ("RightCtrl", Key::KEY_RIGHTCTRL),
+    ("RightAlt", Key::KEY_RIGHTALT),
+    ("Home", Key::KEY_HOME),
+    ("Up", Key::KEY_UP),
+    ("PageUp", Key::KEY_PAGEUP),
+    ("Left", Key::KEY_LEFT),
+    ("Right", Key::KEY_RIGHT),
+    ("End", Key::KEY_END),
+    ("Down", Key::KEY_DOWN),
+    ("PageDown", Key::KEY_PAGEDOWN),
+    ("Insert", Key::KEY_INSERT),
+    ("Delete", Key::KEY_DELETE),
+    ("NumLock", Key::KEY_NUMLOCK),
+    ("ScrollLock", Key::KEY_SCROLLLOCK),
+    ("PrintScreen", Key::KEY_SYSRQ),
+    ("LeftMeta", Key::KEY_LEFTMETA),
+    ("RightMeta", Key::KEY_RIGHTMETA),
+    ("Mute", Key::KEY_MUTE),
+    ("VolumeDown", Key::KEY_VOLUMEDOWN),
+    ("VolumeUp", Key::KEY_VOLUMEUP),
 ];
 
-pub fn key_display_name(code: KeyCode) -> String {
+pub fn key_display_name(code: Key) -> String {
     if let Some((name, _)) = KEY_NAMES.iter().find(|(_, c)| *c == code) {
         return (*name).to_string();
     }
-    let debug = format!("{code:?}");
-    if debug.starts_with("KEY_") {
-        debug
+    if let Some(raw) = code.raw_name() {
+        raw.to_string()
     } else {
         format!("Key({})", code.0)
     }
@@ -162,10 +160,18 @@ impl InputSource {
         {
             return Ok(InputSource::Key(*code));
         }
-        match KeyCode::from_str(trimmed) {
-            Ok(code) => Ok(InputSource::Key(code)),
-            Err(_) => Err(format!("unknown input source \"{text}\"")),
+        if let Some(key) = Key::from_raw_name(trimmed) {
+            return Ok(InputSource::Key(key));
         }
+        if let Some(inner) = trimmed
+            .strip_prefix("Key(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            if let Ok(code) = inner.trim().parse::<u16>() {
+                return Ok(InputSource::Key(Key(code)));
+            }
+        }
+        Err(format!("unknown input source \"{text}\""))
     }
 
     pub fn label(&self) -> String {
@@ -219,10 +225,10 @@ pub struct MovementSettings {
 impl Default for MovementSettings {
     fn default() -> Self {
         Self {
-            up: InputSource::Key(KeyCode::KEY_W),
-            down: InputSource::Key(KeyCode::KEY_S),
-            left: InputSource::Key(KeyCode::KEY_A),
-            right: InputSource::Key(KeyCode::KEY_D),
+            up: InputSource::Key(Key::KEY_W),
+            down: InputSource::Key(Key::KEY_S),
+            left: InputSource::Key(Key::KEY_A),
+            right: InputSource::Key(Key::KEY_D),
             deadzone: 0.12,
             sensitivity: 1.0,
             curve: 1.0,
@@ -296,23 +302,23 @@ pub struct Bindings {
 impl Default for Bindings {
     fn default() -> Self {
         Self {
-            a: InputSource::Key(KeyCode::KEY_SPACE),
-            b: InputSource::Key(KeyCode::KEY_E),
-            x: InputSource::Key(KeyCode::KEY_Q),
-            y: InputSource::Key(KeyCode::KEY_F),
-            left_bumper: InputSource::Key(KeyCode::KEY_1),
-            right_bumper: InputSource::Key(KeyCode::KEY_2),
-            left_trigger: InputSource::Key(KeyCode::KEY_LEFTSHIFT),
+            a: InputSource::Key(Key::KEY_SPACE),
+            b: InputSource::Key(Key::KEY_E),
+            x: InputSource::Key(Key::KEY_Q),
+            y: InputSource::Key(Key::KEY_F),
+            left_bumper: InputSource::Key(Key::KEY_1),
+            right_bumper: InputSource::Key(Key::KEY_2),
+            left_trigger: InputSource::Key(Key::KEY_LEFTSHIFT),
             right_trigger: InputSource::MOUSE_RIGHT,
-            back: InputSource::Key(KeyCode::KEY_TAB),
-            start: InputSource::Key(KeyCode::KEY_ESC),
-            guide: InputSource::Key(KeyCode::KEY_3),
-            left_stick: InputSource::Key(KeyCode::KEY_C),
-            right_stick: InputSource::Key(KeyCode::KEY_V),
-            dpad_up: InputSource::Key(KeyCode::KEY_UP),
-            dpad_down: InputSource::Key(KeyCode::KEY_DOWN),
-            dpad_left: InputSource::Key(KeyCode::KEY_LEFT),
-            dpad_right: InputSource::Key(KeyCode::KEY_RIGHT),
+            back: InputSource::Key(Key::KEY_TAB),
+            start: InputSource::Key(Key::KEY_ESC),
+            guide: InputSource::Key(Key::KEY_3),
+            left_stick: InputSource::Key(Key::KEY_C),
+            right_stick: InputSource::Key(Key::KEY_V),
+            dpad_up: InputSource::Key(Key::KEY_UP),
+            dpad_down: InputSource::Key(Key::KEY_DOWN),
+            dpad_left: InputSource::Key(Key::KEY_LEFT),
+            dpad_right: InputSource::Key(Key::KEY_RIGHT),
         }
     }
 }
@@ -431,17 +437,33 @@ fn clamp_or(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     }
 }
 
-/// `$XDG_CONFIG_HOME/wuwa-bridge` (or `~/.config/wuwa-bridge`).
+/// Config directory: `%APPDATA%\wuwa-bridge` on Windows,
+/// `$XDG_CONFIG_HOME/wuwa-bridge` (or `~/.config/wuwa-bridge`) on Linux.
 pub fn config_dir() -> PathBuf {
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("wuwa-bridge");
+    config_dir_from(|key| std::env::var_os(key))
+}
+
+pub(crate) fn config_dir_from(get: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = get("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join("wuwa-bridge");
+            }
         }
+        let home = get("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+        home.join("AppData").join("Roaming").join("wuwa-bridge")
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".config").join("wuwa-bridge")
+    #[cfg(not(windows))]
+    {
+        if let Some(xdg) = get("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("wuwa-bridge");
+            }
+        }
+        let home = get("HOME").map(PathBuf::from).unwrap_or_default();
+        home.join(".config").join("wuwa-bridge")
+    }
 }
 
 pub fn profiles_dir() -> PathBuf {
@@ -535,15 +557,15 @@ mod tests {
     #[test]
     fn input_source_round_trips_as_string() {
         for source in [
-            InputSource::Key(KeyCode::KEY_W),
-            InputSource::Key(KeyCode::KEY_SPACE),
-            InputSource::Key(KeyCode::KEY_F12),
+            InputSource::Key(Key::KEY_W),
+            InputSource::Key(Key::KEY_SPACE),
+            InputSource::Key(Key::KEY_F12),
             InputSource::MOUSE_LEFT,
             InputSource::MOUSE_RIGHT,
             InputSource::MOUSE_MIDDLE,
             InputSource::WheelUp,
             InputSource::WheelDown,
-            InputSource::Key(KeyCode::KEY_F13),
+            InputSource::Key(Key::KEY_F13),
         ] {
             let text = source.to_string();
             assert_eq!(InputSource::parse(&text).unwrap(), source, "{text}");
@@ -552,8 +574,8 @@ mod tests {
 
     #[test]
     fn binding_names_are_human_readable() {
-        assert_eq!(InputSource::Key(KeyCode::KEY_W).to_string(), "W");
-        assert_eq!(InputSource::Key(KeyCode::KEY_SPACE).to_string(), "Space");
+        assert_eq!(InputSource::Key(Key::KEY_W).to_string(), "W");
+        assert_eq!(InputSource::Key(Key::KEY_SPACE).to_string(), "Space");
         assert_eq!(InputSource::MOUSE_RIGHT.to_string(), "RMB");
         assert_eq!(
             InputSource::parse("mouse_left").unwrap(),
@@ -561,7 +583,7 @@ mod tests {
         );
         assert_eq!(
             InputSource::parse("KEY_F13").unwrap(),
-            InputSource::Key(KeyCode::KEY_F13)
+            InputSource::Key(Key::KEY_F13)
         );
         assert!(InputSource::parse("not-a-key").is_err());
     }
@@ -573,15 +595,15 @@ mod tests {
         assert_eq!(all.len(), Target::ALL.len());
         assert_eq!(
             *bindings.get(Target::A).unwrap(),
-            InputSource::Key(KeyCode::KEY_SPACE)
+            InputSource::Key(Key::KEY_SPACE)
         );
         assert_eq!(
             *bindings.get(Target::DPadRight).unwrap(),
-            InputSource::Key(KeyCode::KEY_RIGHT)
+            InputSource::Key(Key::KEY_RIGHT)
         );
         assert_eq!(
             *bindings.get(Target::LeftTrigger).unwrap(),
-            InputSource::Key(KeyCode::KEY_LEFTSHIFT)
+            InputSource::Key(Key::KEY_LEFTSHIFT)
         );
         assert_eq!(
             *bindings.get(Target::RightTrigger).unwrap(),
@@ -630,6 +652,32 @@ mod tests {
         assert_eq!(profiles[0].1.name, DEFAULT_PROFILE_NAME);
         assert!(profiles[0].0.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_numeric_key_round_trips() {
+        let src = InputSource::Key(Key(600));
+        assert_eq!(src.to_string(), "Key(600)");
+        assert_eq!(InputSource::parse("Key(600)").unwrap(), src);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn config_dir_uses_appdata() {
+        let dir = config_dir_from(|k| {
+            (k == "APPDATA").then(|| OsString::from(r"C:\Users\u\AppData\Roaming"))
+        });
+        assert_eq!(
+            dir,
+            PathBuf::from(r"C:\Users\u\AppData\Roaming\wuwa-bridge")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn config_dir_prefers_xdg() {
+        let dir = config_dir_from(|k| (k == "XDG_CONFIG_HOME").then(|| OsString::from("/x")));
+        assert_eq!(dir, PathBuf::from("/x/wuwa-bridge"));
     }
 
     #[test]

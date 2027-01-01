@@ -527,9 +527,10 @@ impl App {
         match CaptureSession::start(&paths, self.profile.clone(), self.tick_hz) {
             Ok(session) => {
                 self.log.push(format!(
-                    "capture started: {} device(s), {} Hz tick, EVIOCGRAB active",
+                    "capture started: {} device(s), {} Hz tick, {} active",
                     paths.len(),
-                    self.tick_hz
+                    self.tick_hz,
+                    crate::platform::GRAB_MECHANISM,
                 ));
                 self.capture = Some(session);
                 self.last_capture_error = None;
@@ -646,7 +647,10 @@ impl App {
         }
         let paths = self.listen_paths();
         if paths.is_empty() {
-            let message = "No readable input device is available to listen on. Grant input device permissions (see docs/NIXOS_SETUP.md).".to_string();
+            let message = format!(
+                "No readable input device is available to listen on. {}",
+                crate::platform::INPUT_PERMISSION_HINT
+            );
             self.listen_error = Some(message);
             self.pending_target = None;
             self.pending_movement = None;

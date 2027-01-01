@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use crate::gamepad;
 use crate::logbuf::LogBuffer;
 
@@ -31,14 +32,40 @@ impl ToolInfo {
     }
 }
 
+pub(crate) fn executable_candidates(name: &str, pathext: Option<&str>) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    if let Some(exts) = pathext {
+        for ext in exts.split(';') {
+            let ext = ext.trim().to_ascii_lowercase();
+            if ext.is_empty() {
+                continue;
+            }
+            let candidate = format!("{name}{ext}");
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
 /// Look up an executable in `PATH` (no shell involved).
 pub fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
+    #[cfg(windows)]
+    let pathext = std::env::var("PATHEXT")
+        .ok()
+        .or_else(|| Some(".COM;.EXE;.BAT;.CMD".to_string()));
+    #[cfg(not(windows))]
+    let pathext: Option<String> = None;
+    let candidates = executable_candidates(name, pathext.as_deref());
     for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if let Ok(meta) = std::fs::metadata(&candidate) {
-            if meta.is_file() && is_executable(&meta) {
-                return Some(candidate);
+        for candidate_name in &candidates {
+            let candidate = dir.join(candidate_name);
+            if let Ok(meta) = std::fs::metadata(&candidate) {
+                if meta.is_file() && is_executable(&meta) {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -56,8 +83,20 @@ fn is_executable(_meta: &std::fs::Metadata) -> bool {
     true
 }
 
+fn command(path: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn run_capture(path: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(path)
+    let output = command(path)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -124,7 +163,16 @@ pub fn probe_adb() -> ToolInfo {
         name: "adb".to_string(),
         ..Default::default()
     };
-    let Some(path) = find_in_path("adb") else {
+    let path = find_in_path("adb").or_else(|| {
+        let scrcpy = find_in_path("scrcpy")?;
+        let dir = scrcpy.parent()?;
+        #[cfg(windows)]
+        let names = ["adb.exe", "adb"];
+        #[cfg(not(windows))]
+        let names = ["adb"];
+        names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    });
+    let Some(path) = path else {
         info.error = Some("adb was not found in PATH".to_string());
         return info;
     };
@@ -276,18 +324,33 @@ pub struct ScrcpySession {
     shared: Arc<ScrcpyShared>,
 }
 
+pub(crate) fn scrcpy_child_env() -> Vec<(String, String)> {
+    #[allow(unused_mut)]
+    let mut env = vec![(
+        "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".to_string(),
+        "1".to_string(),
+    )];
+    #[cfg(target_os = "linux")]
+    env.push((
+        gamepad::SDL_MAPPING_ENV.to_string(),
+        gamepad::sdl_mapping_string(),
+    ));
+    env
+}
+
 impl ScrcpySession {
-    /// Start scrcpy with the virtual gamepad mapping exported through
+    /// Start scrcpy. On Linux, the virtual gamepad mapping is exported through
     /// `SDL_GAMECONTROLLERCONFIG`. The child's output is appended to `log`.
     pub fn start(scrcpy: &Path, args: &[String], log: LogBuffer) -> Result<Self, String> {
-        let mut command = Command::new(scrcpy);
-        command
-            .args(args)
-            .env(gamepad::SDL_MAPPING_ENV, gamepad::sdl_mapping_string())
+        let mut cmd = command(scrcpy);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
+        for (k, v) in scrcpy_child_env() {
+            cmd.env(k, v);
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("could not start {}: {e}", scrcpy.display()))?;
 
@@ -425,6 +488,26 @@ mod tests {
     #[test]
     fn adb_no_devices() {
         assert!(parse_adb_devices("List of devices attached\n\n").is_empty());
+    }
+
+    #[test]
+    fn candidates_without_pathext() {
+        assert_eq!(executable_candidates("scrcpy", None), vec!["scrcpy"]);
+    }
+
+    #[test]
+    fn candidates_with_pathext() {
+        assert_eq!(
+            executable_candidates("adb", Some(".COM;.EXE;.exe")),
+            vec!["adb", "adb.com", "adb.exe"]
+        );
+    }
+
+    #[test]
+    fn scrcpy_env_always_allows_background_joystick_events() {
+        assert!(scrcpy_child_env()
+            .iter()
+            .any(|(k, v)| k == "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS" && v == "1"));
     }
 
     #[test]

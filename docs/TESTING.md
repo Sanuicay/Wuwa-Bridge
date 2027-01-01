@@ -1,5 +1,23 @@
 # Testing
 
+## Windows
+
+Automated and probe checks run on Windows (rustc 1.101.0, MSVC, SDL3 3.4.20, scrcpy 5.1, adb 37.0.4, ViGEmBus 1.22.0):
+
+- `cargo test`: **66 passed, 0 failed** (including `win_translate`, `from_win_scancode`, `xusb_report`, `capture::tests::open_and_drop_installs_and_removes_hooks`, and engine FakeBackend tests).
+- `cargo clippy --all-targets -- -D warnings`: **pass**.
+- `cargo build --release` + `scripts/package-windows.ps1`: **pass** (`dist/wuwa-bridge-windows-x86_64.zip`, 4.5 MB, with `SDL3.dll` bundled).
+- `wuwa-probe devices`: **pass** (lists `win:keyboard`, `win:mouse`, and physical Raw Input HID/mouse/keyboard devices).
+- `wuwa-probe scrcpy probe`: **pass** (scrcpy 5.1 + bundled adb 37.0.4 detected, `--gamepad=uhid --keyboard=disabled --mouse=disabled` verified).
+- `wuwa-probe gamepad-selftest` / `sdl selftest`: `ViGEmBus` service is `RUNNING`, `Client::connect()` succeeded, and `plugin()` returned `WinError(483)` immediately after driver install (reboot required to finish ViGEmBus initialization). Not yet verified on a real phone.
+
+Manual checklist still to run after reboot / with a phone attached:
+- `wuwa-probe gamepad-selftest --pattern` and `wuwa-probe sdl selftest` (confirm Guide button behavior).
+- Start capture by clicking the button, verify no stuck drag, verify typing blocked in Notepad.
+- Drag the GUI title bar for 5 s while capture blocks (verify hook is not dropped).
+- Kill from Task Manager while blocking (verify immediate recovery).
+- End-to-end phone test with `scrcpy --gamepad=uhid` (including unfocused window test).
+
 Two layers: automated tests that need no hardware, and hardware-in-the-loop
 procedures for what cannot be tested automatically. This page records what was
 actually run and observed on the reference machine (NixOS 27.05pre, kernel

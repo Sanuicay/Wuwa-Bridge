@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use evdev::KeyCode;
+use crate::keys::Key;
 
 use crate::config::{Bindings, InputSource, MouseButton, Profile};
 use crate::gamepad::{GamepadState, Target};
@@ -22,7 +22,7 @@ use crate::gamepad::{GamepadState, Target};
 /// Everything the OS reported since the previous tick.
 #[derive(Clone, Debug, Default)]
 pub struct InputFrame {
-    pub keys: HashSet<KeyCode>,
+    pub keys: HashSet<Key>,
     pub mouse_buttons: HashSet<MouseButton>,
     /// Accumulated wheel steps this tick: positive is wheel up.
     pub wheel: i32,
@@ -253,7 +253,7 @@ mod tests {
         p
     }
 
-    fn frame_with_key(key: KeyCode) -> InputFrame {
+    fn frame_with_key(key: Key) -> InputFrame {
         let mut f = InputFrame::default();
         f.keys.insert(key);
         f
@@ -263,14 +263,14 @@ mod tests {
     fn w_moves_left_stick_up_and_s_opposite() {
         let p = profile_linear();
         let mut t = Translator::new();
-        let up = t.update(&frame_with_key(KeyCode::KEY_W), &p, 0.004);
+        let up = t.update(&frame_with_key(Key::KEY_W), &p, 0.004);
         assert!((up.left[0]).abs() < 1e-6);
         assert!((up.left[1] + 1.0).abs() < 1e-6);
-        let down = t.update(&frame_with_key(KeyCode::KEY_S), &p, 0.004);
+        let down = t.update(&frame_with_key(Key::KEY_S), &p, 0.004);
         assert!((down.left[1] - 1.0).abs() < 1e-6);
-        let left = t.update(&frame_with_key(KeyCode::KEY_A), &p, 0.004);
+        let left = t.update(&frame_with_key(Key::KEY_A), &p, 0.004);
         assert!((left.left[0] + 1.0).abs() < 1e-6);
-        let right = t.update(&frame_with_key(KeyCode::KEY_D), &p, 0.004);
+        let right = t.update(&frame_with_key(Key::KEY_D), &p, 0.004);
         assert!((right.left[0] - 1.0).abs() < 1e-6);
     }
 
@@ -279,8 +279,8 @@ mod tests {
         let p = profile_linear();
         let mut t = Translator::new();
         let mut f = InputFrame::default();
-        f.keys.insert(KeyCode::KEY_W);
-        f.keys.insert(KeyCode::KEY_D);
+        f.keys.insert(Key::KEY_W);
+        f.keys.insert(Key::KEY_D);
         let state = t.update(&f, &p, 0.004);
         let expected = std::f32::consts::FRAC_1_SQRT_2;
         assert!((state.left[0] - expected).abs() < 1e-4, "{:?}", state.left);
@@ -294,8 +294,8 @@ mod tests {
         let p = profile_linear();
         let mut t = Translator::new();
         let mut f = InputFrame::default();
-        f.keys.insert(KeyCode::KEY_W);
-        f.keys.insert(KeyCode::KEY_S);
+        f.keys.insert(Key::KEY_W);
+        f.keys.insert(Key::KEY_S);
         let state = t.update(&f, &p, 0.004);
         assert_eq!(state.left, [0.0, 0.0]);
     }
@@ -306,7 +306,7 @@ mod tests {
         p.movement.ramp_per_second = 4.0;
         p.movement.sensitivity = 0.8;
         let mut t = Translator::new();
-        let f = frame_with_key(KeyCode::KEY_W);
+        let f = frame_with_key(Key::KEY_W);
 
         let first = t.update(&f, &p, 0.1);
         assert!((first.left[1] + 0.4).abs() < 1e-4, "{:?}", first.left);
@@ -441,17 +441,17 @@ mod tests {
     #[test]
     fn bindings_drive_buttons_triggers_and_dpad() {
         let mut p = profile_linear();
-        p.bindings.a = InputSource::Key(KeyCode::KEY_SPACE);
-        p.bindings.left_trigger = InputSource::Key(KeyCode::KEY_LEFTSHIFT);
+        p.bindings.a = InputSource::Key(Key::KEY_SPACE);
+        p.bindings.left_trigger = InputSource::Key(Key::KEY_LEFTSHIFT);
         p.bindings.right_trigger = InputSource::MOUSE_RIGHT;
         p.bindings.guide = InputSource::WheelUp;
-        p.bindings.dpad_up = InputSource::Key(KeyCode::KEY_UP);
+        p.bindings.dpad_up = InputSource::Key(Key::KEY_UP);
         let mut t = Translator::new();
 
         let mut f = InputFrame::default();
-        f.keys.insert(KeyCode::KEY_SPACE);
-        f.keys.insert(KeyCode::KEY_LEFTSHIFT);
-        f.keys.insert(KeyCode::KEY_UP);
+        f.keys.insert(Key::KEY_SPACE);
+        f.keys.insert(Key::KEY_LEFTSHIFT);
+        f.keys.insert(Key::KEY_UP);
         f.mouse_buttons.insert(MouseButton::Right);
         f.wheel = 1;
         let state = t.update(&f, &p, 0.004);
@@ -475,7 +475,7 @@ mod tests {
     fn reset_returns_to_centered_state() {
         let p = profile_linear();
         let mut t = Translator::new();
-        t.update(&frame_with_key(KeyCode::KEY_W), &p, 0.004);
+        t.update(&frame_with_key(Key::KEY_W), &p, 0.004);
         t.reset();
         let state = t.update(&InputFrame::default(), &p, 0.004);
         assert_eq!(state, GamepadState::neutral());

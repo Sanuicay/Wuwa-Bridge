@@ -1,53 +1,11 @@
 //! Read-only discovery of `/dev/input/event*` through sysfs.
-//!
-//! Reading sysfs works without permission on the event node itself, so the UI can
-//! always list devices (name, vendor, product, capabilities) and explain when a
-//! device cannot be opened for capture.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use super::InputDeviceInfo;
 use crate::gamepad::DEVICE_NAME;
-
-#[derive(Clone, Debug, Default)]
-pub struct InputDeviceInfo {
-    /// Kernel event node name, e.g. `event4`.
-    pub event_node: String,
-    /// `/dev/input/event4`
-    pub dev_path: PathBuf,
-    /// `/sys/devices/.../inputN`
-    pub syspath: String,
-    pub name: String,
-    pub phys: String,
-    pub uniq: String,
-    pub bus: u16,
-    pub vendor: u16,
-    pub product: u16,
-    pub version: u16,
-    pub is_keyboard: bool,
-    pub is_mouse: bool,
-    pub is_gamepad: bool,
-    pub is_touchpad: bool,
-    /// True when the event node can be opened read-only by this process.
-    pub readable: bool,
-    /// True for devices created by uinput (in particular our own virtual gamepad).
-    pub is_virtual: bool,
-    pub key_count: usize,
-    pub abs_count: usize,
-    pub rel_count: usize,
-}
-
-impl InputDeviceInfo {
-    pub fn is_our_gamepad(&self) -> bool {
-        self.name == DEVICE_NAME
-    }
-
-    /// Short label for lists: `event4  AT Translated Set 2 keyboard`.
-    pub fn label(&self) -> String {
-        format!("{}  {}", self.event_node, self.name)
-    }
-}
 
 fn read_trim(path: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
@@ -96,7 +54,6 @@ fn prop_is_one(props: &str, key: &str) -> bool {
 
 const KEY_A: u32 = 30;
 const KEY_Z: u32 = 44;
-const KEY_LEFTCTRL: u32 = 29;
 const REL_X: u32 = 0;
 const REL_Y: u32 = 1;
 const BTN_LEFT: u32 = 0x110;
@@ -204,39 +161,12 @@ fn event_sort_key(node: &str) -> u32 {
     node.trim_start_matches("event").parse().unwrap_or(u32::MAX)
 }
 
-/// Devices that are useful as keyboard, mouse or touchpad input sources.
-/// Virtual devices and our own gamepad are never offered.
-pub fn capture_candidates(devices: &[InputDeviceInfo]) -> Vec<&InputDeviceInfo> {
-    devices
-        .iter()
-        .filter(|d| {
-            !d.is_virtual && !d.is_our_gamepad() && (d.is_keyboard || d.is_mouse || d.is_touchpad)
-        })
-        .collect()
-}
-
-/// Keys that must not be used as a capture source shortcut (kept for docs/UI hints).
-/// Letter chords (not F-keys) so they never trigger a VT/TTY switch or a
-/// desktop function-key shortcut.
-pub const EMERGENCY_COMBO_LABEL: &str = "CTRL+ALT+X";
-const KEY_RIGHTALT: u32 = 100;
-const KEY_P: u32 = 25;
-const KEY_X: u32 = 45;
-pub const EMERGENCY_KEYS: [u16; 3] = [KEY_LEFTCTRL as u16, KEY_RIGHTALT as u16, KEY_X as u16];
-
-/// Toggles pause: releases the grabs so the desktop works while capture stays
-/// alive (virtual gamepad neutral, scrcpy keeps its pad); press again or use
-/// the UI resume button to re-grab.
-pub const PAUSE_COMBO_LABEL: &str = "CTRL+ALT+P";
-pub const PAUSE_KEYS: [u16; 3] = [KEY_LEFTCTRL as u16, KEY_RIGHTALT as u16, KEY_P as u16];
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn parses_single_word_bitmap() {
-        // bits 1 and 2
         assert_eq!(bitmap_set_bits("6"), vec![1, 2]);
         assert!(bitmap_has("6", 1));
         assert!(!bitmap_has("6", 3));
@@ -244,7 +174,6 @@ mod tests {
 
     #[test]
     fn parses_multi_word_bitmap_high_word_first() {
-        // high word = 1 -> bit 64, low word = 0x6 -> bits 1 and 2
         let bits = bitmap_set_bits("1 6");
         assert_eq!(bits, vec![1, 2, 64]);
         assert!(bitmap_has("1 6", 64));
@@ -259,40 +188,7 @@ mod tests {
 
     #[test]
     fn minor_decoding() {
-        // event0 is char 13:64
         assert_eq!(minor_of(64), 64);
-        // (13 << 8) | 64
         assert_eq!(minor_of((13 << 8) | 64), 64);
-    }
-
-    #[test]
-    fn capture_candidates_include_touchpads_and_skip_virtual_devices() {
-        let keyboard = InputDeviceInfo {
-            event_node: "event0".to_string(),
-            is_keyboard: true,
-            ..Default::default()
-        };
-        let mouse = InputDeviceInfo {
-            event_node: "event1".to_string(),
-            is_mouse: true,
-            ..Default::default()
-        };
-        let touchpad = InputDeviceInfo {
-            event_node: "event2".to_string(),
-            is_touchpad: true,
-            ..Default::default()
-        };
-        let virtual_touchpad = InputDeviceInfo {
-            event_node: "event3".to_string(),
-            is_touchpad: true,
-            is_virtual: true,
-            ..Default::default()
-        };
-        let devices = vec![keyboard, mouse, touchpad, virtual_touchpad];
-        let nodes: Vec<&str> = capture_candidates(&devices)
-            .into_iter()
-            .map(|d| d.event_node.as_str())
-            .collect();
-        assert_eq!(nodes, vec!["event0", "event1", "event2"]);
     }
 }

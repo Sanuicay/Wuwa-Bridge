@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   lint-and-test:
-    name: fmt · clippy · test
+    name: fmt · clippy · test (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,4 +58,41 @@ jobs:
           path: |
             result/bin/wuwa-bridge
             result/bin/wuwa-probe
+          if-no-files-found: error
+
+  windows:
+    name: clippy · test · build (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Fetch SDL3 VC dev package
+        shell: pwsh
+        run: ./scripts/fetch-sdl3.ps1
+
+      - name: cargo clippy --all-targets
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test
+
+      - name: cargo build --release
+        run: cargo build --release
+
+      - name: Smoke-test packaged probe binary
+        run: target\release\wuwa-probe.exe --help
+
+      - name: Package Windows zip
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wuwa-bridge-windows-x86_64
+          path: dist/wuwa-bridge-windows-x86_64.zip
           if-no-files-found: error
