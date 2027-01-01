@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
@@ -22,11 +23,11 @@ use windows_sys::Win32::UI::Input::{
     RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEMOUSE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    PostThreadMessageW, RegisterClassW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    HHOOK, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
-    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_INPUT, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE,
-    WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    GetMessageW, PostThreadMessageW, RegisterClassW, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_INPUT, WM_KEYDOWN,
+    WM_KEYUP, WM_MOUSEMOVE, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
 };
 
 use super::backend::{InputBackend, PollOutcome};
@@ -44,6 +45,7 @@ struct HookState {
     pass: PassThrough,
     wheel: WheelAccumulator,
     abs_mouse: AbsMouseTracker,
+    last_raw_input: Option<Instant>,
     keys_down: HashSet<Key>,
     mouse_scratch: Vec<RawEvent>,
 }
@@ -245,6 +247,7 @@ fn hook_thread(
                 pass: PassThrough::default(),
                 wheel: WheelAccumulator::default(),
                 abs_mouse: AbsMouseTracker::default(),
+                last_raw_input: None,
                 keys_down: HashSet::new(),
                 mouse_scratch: Vec::with_capacity(8),
             });
@@ -412,7 +415,28 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         };
         let blocking = state.block_mouse.load(Ordering::Acquire);
         if msg == WM_MOUSEMOVE {
-            // Motion itself comes from Raw Input (unaccelerated); only swallow cursor move.
+            // Prefer unaccelerated Raw Input (WM_INPUT); if Raw Input has not
+            // delivered motion recently (e.g. suppressed by a driver or touchpad),
+            // fall back to the delta between the proposed hook position and the
+            // frozen cursor position so camera look still works.
+            if blocking {
+                let raw_fresh = state
+                    .last_raw_input
+                    .map(|t| t.elapsed() < Duration::from_millis(100))
+                    .unwrap_or(false);
+                if !raw_fresh {
+                    let mut cur = POINT { x: 0, y: 0 };
+                    if GetCursorPos(&mut cur) != 0 {
+                        let dx = ms.pt.x - cur.x;
+                        let dy = ms.pt.y - cur.y;
+                        if dx != 0 || dy != 0 {
+                            let _ = state.tx.send(RawEvent::rel(RawEvent::REL_X, dx));
+                            let _ = state.tx.send(RawEvent::rel(RawEvent::REL_Y, dy));
+                            let _ = state.tx.send(RawEvent::syn_report());
+                        }
+                    }
+                }
+            }
             return blocking;
         }
         state.mouse_scratch.clear();
@@ -487,6 +511,7 @@ unsafe fn handle_raw_input(hraw: HRAWINPUT) {
             (mouse.lLastX, mouse.lLastY)
         };
         if delta.0 != 0 || delta.1 != 0 {
+            state.last_raw_input = Some(Instant::now());
             let _ = state.tx.send(RawEvent::rel(RawEvent::REL_X, delta.0));
             let _ = state.tx.send(RawEvent::rel(RawEvent::REL_Y, delta.1));
             let _ = state.tx.send(RawEvent::syn_report());

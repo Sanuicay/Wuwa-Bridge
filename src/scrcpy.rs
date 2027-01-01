@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
 use crate::gamepad;
 use crate::logbuf::LogBuffer;
 
@@ -326,10 +325,19 @@ pub struct ScrcpySession {
 
 pub(crate) fn scrcpy_child_env() -> Vec<(String, String)> {
     #[allow(unused_mut)]
-    let mut env = vec![(
-        "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".to_string(),
-        "1".to_string(),
-    )];
+    let mut env = vec![
+        (
+            "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".to_string(),
+            "1".to_string(),
+        ),
+        // Only forward WuWa Bridge's own virtual gamepad so idle physical
+        // controllers / wireless dongles never steal Player 1 (ControllerNum 1)
+        // on Android.
+        (
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT".to_string(),
+            format!("0x{:04x}/0x{:04x}", gamepad::VENDOR_ID, gamepad::PRODUCT_ID),
+        ),
+    ];
     #[cfg(target_os = "linux")]
     env.push((
         gamepad::SDL_MAPPING_ENV.to_string(),
@@ -505,9 +513,13 @@ mod tests {
 
     #[test]
     fn scrcpy_env_always_allows_background_joystick_events() {
-        assert!(scrcpy_child_env()
+        let env = scrcpy_child_env();
+        assert!(env
             .iter()
             .any(|(k, v)| k == "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS" && v == "1"));
+        assert!(env.iter().any(|(k, v)| {
+            k == "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT" && v == "0x1209/0x5757"
+        }));
     }
 
     #[test]

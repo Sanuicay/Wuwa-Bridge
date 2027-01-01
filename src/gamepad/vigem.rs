@@ -4,11 +4,8 @@ use std::io;
 
 use vigem_client::{Client, Error as VigemError, TargetId, XButtons, XGamepad, Xbox360Wired};
 
-use super::{xusb_report, GamepadIdentity, GamepadState};
+use super::{xusb_report, GamepadIdentity, GamepadState, PRODUCT_ID, VENDOR_ID};
 use crate::platform;
-
-pub const XBOX360_VENDOR_ID: u16 = 0x045E;
-pub const XBOX360_PRODUCT_ID: u16 = 0x028E;
 
 pub(crate) fn vigem_error_message(err: &VigemError) -> String {
     match err {
@@ -34,7 +31,17 @@ pub struct VirtualGamepad {
 impl VirtualGamepad {
     pub fn create() -> io::Result<Self> {
         let client = Client::connect().map_err(to_io_err)?;
-        let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
+        // Use WuWa Bridge's dedicated VID/PID (0x1209:0x5757) instead of generic
+        // Microsoft 0x045E:0x028E so scrcpy can filter exclusively to our virtual
+        // pad (via SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT) even when another
+        // physical Xbox controller or wireless dongle is plugged in.
+        let mut target = Xbox360Wired::new(
+            client,
+            TargetId {
+                vendor: VENDOR_ID,
+                product: PRODUCT_ID,
+            },
+        );
         target.plugin().map_err(to_io_err)?;
         target.wait_ready().map_err(to_io_err)?;
         Ok(Self {
@@ -46,8 +53,8 @@ impl VirtualGamepad {
     pub fn identity(&self) -> GamepadIdentity {
         GamepadIdentity {
             label: "ViGEm Xbox 360 controller".to_string(),
-            vendor: XBOX360_VENDOR_ID,
-            product: XBOX360_PRODUCT_ID,
+            vendor: VENDOR_ID,
+            product: PRODUCT_ID,
         }
     }
 

@@ -313,11 +313,15 @@ impl App {
                             .color(WARN),
                         );
                     } else {
+                        let st = shared.latest_state();
                         ui.label(
                             RichText::new(format!(
-                                "Active: {} Hz | Grabbed: {} | Closing scrcpy stops capture automatically.",
+                                "Active: {} Hz | L({:.2}, {:.2}) R({:.2}, {:.2}) | Closing scrcpy stops capture automatically.",
                                 shared.measured_hz(),
-                                shared.grabbed_devices().join(", ")
+                                st.left[0],
+                                st.left[1],
+                                st.right[0],
+                                st.right[1],
                             ))
                             .size(12.0)
                             .color(OK),
